@@ -13,16 +13,20 @@
 // limitations under the License.
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:collection/collection.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart' as rtc;
 import 'package:meta/meta.dart';
 
 import '../../events.dart';
+import '../../exceptions.dart';
 import '../../logger.dart';
 import '../../options.dart';
 import '../../stats/audio_source_stats.dart';
 import '../../stats/stats.dart';
+import '../../support/native.dart';
+import '../../support/platform.dart';
 import '../../types/other.dart';
 import '../audio_management.dart';
 import '../options.dart';
@@ -143,5 +147,76 @@ class LocalAudioTrack extends LocalTrack with AudioTrack, LocalAudioManagementMi
     }
 
     return track;
+  }
+
+  /// Local audio track fed by [pushCustomPcm] (16-bit little-endian PCM). Android and iOS only.
+  ///
+  /// Do not publish a microphone track and a custom PCM track at the same time: WebRTC uses one
+  /// shared capture graph for all local audio from this factory.
+  static Future<LocalAudioTrack> createCustomPcm({
+    required String name,
+    bool muted = false,
+    int sampleRate = 48000,
+    int channels = 1,
+  }) async {
+    if (!lkPlatformIs(PlatformType.android) && !lkPlatformIs(PlatformType.iOS)) {
+      throw UnsupportedError('createCustomPcm is only supported on Android and iOS');
+    }
+    final stream = await rtc.createLocalMediaStream(name);
+    final res = await Native.createCustomAudioTrackOnStream(
+      streamId: stream.id,
+      name: name,
+      muted: muted,
+      sampleRate: sampleRate,
+      channels: channels,
+    );
+    final webrtcTrackId = res['trackId'] as String;
+    // Sync Dart-side track list with native after the platform adds the audio track.
+    // ignore: deprecated_member_use
+    await stream.getMediaTracks();
+    final rtcTrack = stream.getAudioTracks().where((t) => t.id == webrtcTrackId).firstOrNull ??
+        (stream.getAudioTracks().isNotEmpty ? stream.getAudioTracks().first : null);
+    if (rtcTrack == null) {
+      throw TrackCreateException('Custom audio track not found on stream');
+    }
+    final options = AudioCaptureOptions(
+      stopAudioCaptureOnMute: false,
+      noiseSuppression: false,
+      echoCancellation: false,
+      customPcmInjected: true,
+    );
+    final track = LocalAudioTrack(TrackSource.unknown, stream, rtcTrack, options);
+    track.updateMuted(muted, shouldSendSignal: false);
+    return track;
+  }
+
+  /// Pushes PCM for a track created with [createCustomPcm].
+  Future<void> pushCustomPcm(
+    Uint8List data, {
+    int sampleRate = 48000,
+    int channels = 1,
+  }) async {
+    if (!currentOptions.customPcmInjected) {
+      throw StateError('pushCustomPcm requires a custom PCM track (createCustomPcm)');
+    }
+    await Native.pushCustomAudioPcm(
+      trackId: mediaStreamTrack.id!,
+      data: data,
+      sampleRate: sampleRate,
+      channels: channels,
+    );
+  }
+
+  @override
+  Future<bool> stop() async {
+    if (currentOptions.customPcmInjected &&
+        (lkPlatformIs(PlatformType.android) || lkPlatformIs(PlatformType.iOS))) {
+      try {
+        await Native.disposeCustomAudioTrack(trackId: mediaStreamTrack.id!);
+      } catch (e) {
+        logger.warning('disposeCustomAudioTrack: $e');
+      }
+    }
+    return super.stop();
   }
 }

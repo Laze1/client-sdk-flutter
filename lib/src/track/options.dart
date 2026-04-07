@@ -279,6 +279,9 @@ class AudioCaptureOptions extends LocalTrackOptions {
   /// A processor to apply to the audio track.
   final TrackProcessor<AudioProcessorOptions>? processor;
 
+  /// When true, audio is supplied via [Native.pushCustomAudioPcm] (Android / iOS native path).
+  final bool customPcmInjected;
+
   const AudioCaptureOptions({
     this.deviceId,
     this.noiseSuppression = true,
@@ -289,6 +292,7 @@ class AudioCaptureOptions extends LocalTrackOptions {
     this.typingNoiseDetection = true,
     this.stopAudioCaptureOnMute = true,
     this.processor,
+    this.customPcmInjected = false,
   });
 
   @override
@@ -352,6 +356,7 @@ class AudioCaptureOptions extends LocalTrackOptions {
     bool? autoGainControl,
     bool? highPassFilter,
     bool? typingNoiseDetection,
+    bool? customPcmInjected,
   }) {
     return AudioCaptureOptions(
       deviceId: deviceId ?? this.deviceId,
@@ -360,6 +365,7 @@ class AudioCaptureOptions extends LocalTrackOptions {
       autoGainControl: autoGainControl ?? this.autoGainControl,
       highPassFilter: highPassFilter ?? this.highPassFilter,
       typingNoiseDetection: typingNoiseDetection ?? this.typingNoiseDetection,
+      customPcmInjected: customPcmInjected ?? this.customPcmInjected,
     );
   }
 }

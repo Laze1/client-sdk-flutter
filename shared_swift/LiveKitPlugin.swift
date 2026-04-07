@@ -77,6 +77,74 @@ public class LiveKitPlugin: NSObject, FlutterPlugin {
         #endif
     }
 
+    public func detachFromEngine(for registrar: FlutterPluginRegistrar) {
+        #if os(iOS)
+        if let webrtc = FlutterWebRTCPlugin.sharedSingleton() {
+            LiveKitCustomAudioRegistry.clearAll(webrtc: webrtc)
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private func handleCreateCustomAudioTrack(args: [String: Any?], result: @escaping FlutterResult) {
+        guard let webrtc = FlutterWebRTCPlugin.sharedSingleton(),
+              let streamId = args["streamId"] as? String,
+              let factory = webrtc.peerConnectionFactory,
+              let streams = webrtc.localStreams,
+              let stream = streams[streamId] as? RTCMediaStream
+        else {
+            result(FlutterError(code: "INVALID_ARGUMENT", message: "Invalid streamId or WebRTC not initialized", details: nil))
+            return
+        }
+        let channels = (args["channels"] as? Int) ?? 1
+        let muted = (args["muted"] as? Bool) ?? false
+        let trackId = UUID().uuidString
+        let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
+        let source = factory.audioSource(with: constraints)
+        let audioTrack = factory.audioTrack(with: source, trackId: trackId)
+        audioTrack.isEnabled = !muted
+        stream.addAudioTrack(audioTrack)
+        let local = LocalAudioTrack(track: audioTrack)
+        webrtc.localTracks?[trackId] = local
+        webrtc.ensureAudioSession()
+        let injector = CustomAudioPcmInjector(appChannels: channels)
+        LiveKitCustomAudioRegistry.register(trackId: trackId, injector: injector, webrtc: webrtc)
+        result(["trackId": trackId])
+    }
+
+    private func handlePushCustomAudioPcm(args: [String: Any?], result: @escaping FlutterResult) {
+        guard let trackId = args["trackId"] as? String,
+              let webrtc = FlutterWebRTCPlugin.sharedSingleton()
+        else {
+            result(FlutterError(code: "INVALID_ARGUMENT", message: "trackId is required", details: nil))
+            return
+        }
+        let data: Data?
+        if let typed = args["data"] as? FlutterStandardTypedData {
+            data = typed.data
+        } else {
+            data = args["data"] as? Data
+        }
+        guard let pcm = data else {
+            result(FlutterError(code: "INVALID_ARGUMENT", message: "data is required", details: nil))
+            return
+        }
+        LiveKitCustomAudioRegistry.push(trackId: trackId, data: pcm)
+        result(true)
+    }
+
+    private func handleDisposeCustomAudioTrack(args: [String: Any?], result: @escaping FlutterResult) {
+        guard let trackId = args["trackId"] as? String,
+              let webrtc = FlutterWebRTCPlugin.sharedSingleton()
+        else {
+            result(FlutterError(code: "INVALID_ARGUMENT", message: "trackId is required", details: nil))
+            return
+        }
+        LiveKitCustomAudioRegistry.unregister(trackId: trackId, webrtc: webrtc)
+        result(nil)
+    }
+    #endif
+
     #if !os(macOS)
     // https://developer.apple.com/documentation/avfaudio/avaudiosession/category
     let categoryMap: [String: AVAudioSession.Category] = [
@@ -409,6 +477,12 @@ public class LiveKitPlugin: NSObject, FlutterPlugin {
         case "osVersionString":
             result(LiveKitPlugin.osVersionString())
         #if os(iOS)
+        case "createCustomAudioTrack":
+            handleCreateCustomAudioTrack(args: args, result: result)
+        case "pushCustomAudioPcm":
+            handlePushCustomAudioPcm(args: args, result: result)
+        case "disposeCustomAudioTrack":
+            handleDisposeCustomAudioTrack(args: args, result: result)
         case "broadcastRequestActivation":
             BroadcastManager.shared.requestActivation()
             result(true)

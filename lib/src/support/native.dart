@@ -13,6 +13,8 @@
 // limitations under the License.
 
 import 'dart:async';
+import 'dart:io' show Platform;
+import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show MethodChannel, MethodCall;
 
@@ -178,6 +180,71 @@ class Native {
       await channel.invokeMethod('broadcastRequestStop', <String, dynamic>{});
     } catch (error) {
       logger.warning('broadcastRequestStop did throw error: ${error}');
+    }
+  }
+
+  /// Creates a custom (externally fed) local audio track on an existing WebRTC [streamId]
+  /// from [rtc.createLocalMediaStream]. Android and iOS only.
+  @internal
+  static Future<Map<String, dynamic>> createCustomAudioTrackOnStream({
+    required String streamId,
+    required String name,
+    required bool muted,
+    required int sampleRate,
+    required int channels,
+  }) async {
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      throw UnsupportedError('createCustomAudioTrackOnStream is only supported on Android and iOS');
+    }
+    final raw = await channel.invokeMethod<dynamic>(
+      'createCustomAudioTrack',
+      <String, dynamic>{
+        'streamId': streamId,
+        'name': name,
+        'muted': muted,
+        'sampleRate': sampleRate,
+        'channels': channels,
+      },
+    );
+    if (raw is! Map) {
+      throw StateError('createCustomAudioTrack: invalid native response');
+    }
+    return Map<String, dynamic>.from(raw);
+  }
+
+  /// Pushes one chunk of 16-bit little-endian PCM for a custom audio track.
+  static Future<void> pushCustomAudioPcm({
+    required String trackId,
+    required Uint8List data,
+    int sampleRate = 48000,
+    int channels = 1,
+  }) async {
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      throw UnsupportedError('pushCustomAudioPcm is only supported on Android and iOS');
+    }
+    await channel.invokeMethod<void>(
+      'pushCustomAudioPcm',
+      <String, dynamic>{
+        'trackId': trackId,
+        'data': data,
+        'sampleRate': sampleRate,
+        'channels': channels,
+      },
+    );
+  }
+
+  @internal
+  static Future<void> disposeCustomAudioTrack({required String trackId}) async {
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      return;
+    }
+    try {
+      await channel.invokeMethod<void>(
+        'disposeCustomAudioTrack',
+        <String, dynamic>{'trackId': trackId},
+      );
+    } catch (error) {
+      logger.warning('disposeCustomAudioTrack did throw $error');
     }
   }
 }

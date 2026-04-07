@@ -257,6 +257,23 @@ class LocalParticipant extends Participant<LocalTrackPublication> {
     return pub;
   }
 
+  /// Creates a local audio track fed with externally supplied PCM via [LocalAudioTrack.pushCustomPcm]
+  /// (16-bit little-endian interleaved samples). Android and iOS only.
+  ///
+  /// Publish with [publishAudioTrack]; consider setting [AudioPublishOptions.name] to match [name].
+  Future<LocalAudioTrack> createCustomAudioTrack(
+    String name, {
+    bool muted = false,
+    int sampleRate = 48000,
+    int channels = 1,
+  }) =>
+      LocalAudioTrack.createCustomPcm(
+        name: name,
+        muted: muted,
+        sampleRate: sampleRate,
+        channels: channels,
+      );
+
   /// Publish a [LocalVideoTrack] to the [Room].
   /// For most cases, using [setCameraEnabled] would be simpler and recommended.
   Future<LocalTrackPublication<LocalVideoTrack>> publishVideoTrack(

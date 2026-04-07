@@ -29,12 +29,74 @@ import com.cloudwebrtc.webrtc.FlutterWebRTCPlugin
 import com.cloudwebrtc.webrtc.audio.LocalAudioTrack
 import io.flutter.plugin.common.BinaryMessenger
 import org.webrtc.AudioTrack
+import org.webrtc.MediaConstraints
+import org.webrtc.MediaStream
 
 /** LiveKitPlugin */
 class LiveKitPlugin : FlutterPlugin, MethodCallHandler {
   private var audioProcessors = mutableMapOf<String, AudioProcessors>()
   private var flutterWebRTCPlugin = FlutterWebRTCPlugin.sharedSingleton
   private var binaryMessenger: BinaryMessenger? = null
+
+  private fun handleCreateCustomAudioTrack(call: MethodCall, result: Result) {
+    val streamId = call.argument<String>("streamId")
+    val channels = call.argument<Int>("channels") ?: 1
+    val muted = call.argument<Boolean>("muted") ?: false
+    if (streamId == null) {
+      result.error("INVALID_ARGUMENT", "streamId is required", null)
+      return
+    }
+    try {
+      val streams = FlutterWebRtcBridge.localStreams(flutterWebRTCPlugin)
+      val stream: MediaStream = streams[streamId]
+        ?: run {
+          result.error("INVALID_ARGUMENT", "Unknown streamId", null)
+          return
+        }
+      val factory = FlutterWebRtcBridge.peerConnectionFactory(flutterWebRTCPlugin)
+      val constraints = MediaConstraints()
+      val audioSource = factory.createAudioSource(constraints)
+      val trackId = FlutterWebRtcBridge.getNextTrackUUID(flutterWebRTCPlugin)
+      val audioTrack = factory.createAudioTrack(trackId, audioSource)
+      audioTrack.setEnabled(!muted)
+      stream.addTrack(audioTrack)
+      FlutterWebRtcBridge.putLocalTrack(
+        flutterWebRTCPlugin,
+        audioTrack.id(),
+        LocalAudioTrack(audioTrack),
+      )
+      val injector = CustomAudioPcmInjector(channels.coerceIn(1, 2))
+      LiveKitCustomAudioRegistry.register(audioTrack.id(), injector, flutterWebRTCPlugin)
+      result.success(
+        mapOf(
+          "trackId" to audioTrack.id(),
+        ),
+      )
+    } catch (e: Exception) {
+      result.error("CUSTOM_AUDIO_ERROR", e.message, null)
+    }
+  }
+
+  private fun handlePushCustomAudioPcm(call: MethodCall, result: Result) {
+    val trackId = call.argument<String>("trackId")
+    val data = call.argument<ByteArray>("data")
+    if (trackId == null || data == null) {
+      result.error("INVALID_ARGUMENT", "trackId and data are required", null)
+      return
+    }
+    LiveKitCustomAudioRegistry.push(trackId, data)
+    result.success(true)
+  }
+
+  private fun handleDisposeCustomAudioTrack(call: MethodCall, result: Result) {
+    val trackId = call.argument<String>("trackId")
+    if (trackId == null) {
+      result.error("INVALID_ARGUMENT", "trackId is required", null)
+      return
+    }
+    LiveKitCustomAudioRegistry.unregister(trackId, flutterWebRTCPlugin)
+    result.success(null)
+  }
 
   /// The MethodChannel that will the communication between Flutter and native Android
   ///
@@ -228,6 +290,18 @@ class LiveKitPlugin : FlutterPlugin, MethodCallHandler {
         handleStopAudioRenderer(call, result)
       }
 
+      "createCustomAudioTrack" -> {
+        handleCreateCustomAudioTrack(call, result)
+      }
+
+      "pushCustomAudioPcm" -> {
+        handlePushCustomAudioPcm(call, result)
+      }
+
+      "disposeCustomAudioTrack" -> {
+        handleDisposeCustomAudioTrack(call, result)
+      }
+
       else -> {
         result.notImplemented()
       }
@@ -236,6 +310,8 @@ class LiveKitPlugin : FlutterPlugin, MethodCallHandler {
 
   override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
     channel.setMethodCallHandler(null)
+
+    LiveKitCustomAudioRegistry.clearAll(flutterWebRTCPlugin)
 
     // Cleanup all processors
     audioProcessors.values.forEach { it.cleanup() }
